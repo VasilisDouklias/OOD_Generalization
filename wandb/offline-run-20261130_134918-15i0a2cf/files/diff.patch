@@ -1,0 +1,185 @@
+diff --git a/requirements.txt b/requirements.txt
+index 48c18af..bf8bbf1 100644
+--- a/requirements.txt
++++ b/requirements.txt
+@@ -1,6 +1,6 @@
+ --extra-index-url https://download.pytorch.org/whl/cu113/
+ torch==1.10.2+cu113
+-torchvision
++torchvision==0.11.3+cu113
+ Pillow
+ numpy
+ tqdm
+@@ -11,7 +11,7 @@ gym==0.19.0
+ pandas
+ matplotlib
+ wandb
+-sklearn
++scikit-learn
+ opencv-python
+ h5py
+ pycocotools
+diff --git a/tasks/rl_task_crf.py b/tasks/rl_task_crf.py
+index 3e9764b..c38eed5 100644
+--- a/tasks/rl_task_crf.py
++++ b/tasks/rl_task_crf.py
+@@ -8,6 +8,123 @@ from stable_baselines3.common.base_class import BaseAlgorithm
+ 
+ import framework
+ 
++import gym
++
++class CurriculumRewardWrapper(gym.Wrapper):
++
++    SURVIVAL = {
++        "collect_drink",
++        "eat_plant",
++        "eat_cow",
++        "wake_up",
++    }
++
++    EXPLORATION = {
++        "collect_wood",
++        "collect_sapling",
++        "collect_stone",
++        "collect_coal",
++        "collect_iron",
++        "collect_diamond",
++    }
++
++    CRAFTING = {
++        "make_wood_pickaxe",
++        "make_stone_pickaxe",
++        "make_iron_pickaxe",
++        "make_wood_sword",
++        "make_stone_sword",
++        "make_iron_sword",
++    }
++
++    def __init__(self, env, total_steps=1_000_000):
++        super().__init__(env)
++
++        self.total_steps = total_steps
++        self.global_step = 0
++
++        self.boundaries = [
++            150_000,
++            350_000,
++            600_000,
++        ]
++
++        self.episode_unlocked = set()
++        self.current_stage = 1
++
++    def reset(self, **kwargs):
++        self.episode_unlocked = set()
++        return self.env.reset(**kwargs)
++
++    def get_stage(self, step):
++
++        if step < self.boundaries[0]:
++            return 1
++
++        elif step < self.boundaries[1]:
++            return 2
++
++        elif step < self.boundaries[2]:
++            return 3
++
++        return 4
++
++    def step(self, action):
++
++        obs, reward, done, info = self.env.step(action)
++
++        # Stage is determined by global environment steps,
++        # not by episode length.
++        stage = self.get_stage(self.global_step)
++        self.global_step += 1
++
++        if stage != self.current_stage:
++            self.current_stage = stage
++            print(f"\nCurriculum: entering stage {stage}")
++
++        # Stage 4: restore the original Crafter reward.
++        if stage == 4:
++            return obs, reward, done, info
++
++        achievements = info["achievements"]
++
++        # Find achievements unlocked for the first time
++        # during the current episode.
++        newly_unlocked = {
++            name
++            for name, count in achievements.items()
++            if count > 0 and name not in self.episode_unlocked
++        }
++
++        self.episode_unlocked.update(newly_unlocked)
++
++        # Original reward consists of:
++        # health change + 1.0 if any new achievement is unlocked.
++        # Remove the generic achievement bonus so that we can
++        # replace it with stage-specific achievement rewards.
++        health_reward = float(reward)
++
++        if newly_unlocked:
++            health_reward -= 1.0
++
++        if stage == 1:
++            target = self.SURVIVAL
++
++        elif stage == 2:
++            target = self.EXPLORATION
++
++        else:
++            target = self.CRAFTING
++
++        # Reward each relevant newly unlocked achievement.
++        achievement_reward = float(
++            len(newly_unlocked.intersection(target))
++        )
++
++        shaped_reward = health_reward + achievement_reward
++
++        return obs, shaped_reward, done, info
++
+ 
+ class RLTaskCRF:
+     def __init__(self, helper: framework.helpers.TrainingHelper):
+@@ -18,14 +135,21 @@ class RLTaskCRF:
+         self.model = self.create_model()
+         framework.helpers.model_info.print_model_size(self.model.policy)
+     
++    # def create_train_env(self):
++    #     return self.create_single_env(env_prefix='train', el_vars=self.helper.args.el_vars, el_freq=self.helper.args.el_freq_train, el_app_freq=self.helper.args.el_app_freq_train)
++
++
+     def create_train_env(self):
+-        return self.create_single_env(env_prefix='train', el_vars=self.helper.args.el_vars, el_freq=self.helper.args.el_freq_train, el_app_freq=self.helper.args.el_app_freq_train)
++        return self.create_single_env(env_prefix='train', el_vars=self.helper.args.el_vars, el_freq=self.helper.args.el_freq_train, el_app_freq=self.helper.args.el_app_freq_train, curriculum=True,)
++
+     
+     def create_valid_env(self, env_prefix, save_video=False, log_every_n_episodes=None):
+         return self.create_single_env(env_prefix=env_prefix, seed=0, save_video=save_video, log_every_n_episodes=log_every_n_episodes, 
+                                         el_vars=self.helper.args.el_vars, el_freq=self.helper.args.el_freq_valid, el_app_freq=self.helper.args.el_app_freq_valid)
+ 
+-    def create_single_env(self, env_prefix='train', seed=None, save_video=False, log_every_n_episodes=None, el_vars='', el_freq='100,0,0,0', el_app_freq='sssss'):
++    # def create_single_env(self, env_prefix='train', seed=None, save_video=False, log_every_n_episodes=None, el_vars='', el_freq='100,0,0,0', el_app_freq='sssss'):
++
++    def create_single_env(self, env_prefix='train', seed=None, save_video=False, log_every_n_episodes=None, el_vars='', el_freq='100,0,0,0', el_app_freq='sssss', curriculum=False):
+         env = crafter.Env(
+             size=(self.helper.args.crf.size, self.helper.args.crf.size), 
+             render_scoreboard=self.helper.args.crf.render_scoreboard,
+@@ -35,6 +159,11 @@ class RLTaskCRF:
+             el_freq=el_freq,
+             el_app_freq=el_app_freq,
+         )
++        if curriculum:
++            env = CurriculumRewardWrapper(
++                env,
++                total_steps=self.helper.args.max_train_steps
++            )
+         env = crafter.Recorder(
+             env,
+             os.path.join(self.helper.save_dir, f'crafter-episodes-{env_prefix}'),

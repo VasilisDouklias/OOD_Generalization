@@ -1,0 +1,1 @@
+2026-11-24 15:04:03.383008 DESKTOP-SGFB6QP: main.py --profile=ppo_cnn --el_vars=tczsuk --el_freq_train=100,0,0,0 --el_freq_valid=0,33,33,34
