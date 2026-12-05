@@ -38,6 +38,8 @@ class StatsRecorder:
         self._stats = None
         self._env_prefix = env_prefix
         self._helper = helper
+        self._curriculum_bonus = 0.0
+        self._curriculum_reward = 0.0
         if self._helper is not None:
             if log_every_n_episodes is None:
                 self._log_every_n_episodes = helper.args.log_every_n_episodes
@@ -60,12 +62,16 @@ class StatsRecorder:
         self._reward = 0
         self._unlocked = None
         self._stats = None
+        self._curriculum_bonus = 0.0
+        self._curriculum_reward = 0.0
         return obs
     
     def step(self, action):
         obs, reward, done, info = self._env.step(action)
         self._length += 1
         self._reward += info['reward']
+        self._curriculum_bonus += info.get('curriculum_bonus', 0.0)
+        self._curriculum_reward += info.get('curriculum_reward', reward)
         if done:
             self._log_jsonl(info)
             self._episode_cnt += 1
@@ -81,6 +87,8 @@ class StatsRecorder:
 
     def _log_jsonl(self, info):
         self._stats = {'length': self._length, 'reward': round(self._reward, 1)}
+        self._stats['curriculum_bonus'] = round(self._curriculum_bonus, 2)
+        self._stats['curriculum_reward'] = round(self._curriculum_reward, 2)
         for key, value in info['achievements'].items():
             self._stats[f'achievement_{key}'] = value
         self._save()
@@ -104,6 +112,8 @@ class StatsRecorder:
             'reward': round(self._reward, 1),
             'reward_mean': self._reward_mean,
             'episodes': self._episode_cnt,
+            'curriculum_bonus': self._curriculum_bonus,
+            'curriculum_reward': self._curriculum_reward,
         }
         for key, value in info['achievements'].items():
             logs[f'ach_cnt_{key}'] = value

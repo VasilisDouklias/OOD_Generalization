@@ -1,0 +1,1 @@
+2026-12-02 11:16:45.982893 DESKTOP-SGFB6QP: main.py --profile=ppo_cnn --profile_name=curriculum_ppo_cnn --max_train_steps=1000000 --seed=1 --el_freq_train=100,0,0,0 --el_freq_valid=0,33,33,34
